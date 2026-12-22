@@ -339,40 +339,61 @@ def candidates(vid: str, user: str = Depends(current_user)):
             "candidates": [dict(r) for r in rows]}
 
 
+@app.get("/api/videos/{vid}/download")
+def download_video(vid: str, user: str = Depends(current_user)):
+    """Source preview/download for the owner (studio player)."""
+    with db() as c:
+        row = c.execute(
+            "SELECT path,storage_key,filename FROM videos WHERE id=? AND user_id=?",
+            (vid, user)).fetchone()
+    if not row:
+        raise HTTPException(404, "Video not found (may have been auto-deleted)")
+    store = get_storage()
+    url = store.download_url(row["storage_key"] or "", row["filename"] or "match.mp4")
+    if url:
+        return RedirectResponse(url, status_code=307)
+    path = Path(row["path"])
+    if not path.is_file():
+        raise HTTPException(404, "Video not found (may have been auto-deleted)")
+    return FileResponse(path, media_type="video/mp4",
+                        filename=row["filename"] or "match.mp4")
+
+
 # ---- clip export (9:16) -----------------------------------------------------
 class ExportIn(BaseModel):
     candidate_id: str
     layout: str = "Portrait 9:16 — keep full frame"
 
 
-@app.post("/api/clips/export")
-def export_clip(body: ExportIn, user: str = Depends(current_user)):
-    with db() as c:
-        cand = c.execute(
-            "SELECT cand.*, v.path AS vpath, v.storage_key AS vkey "
-            "FROM candidates cand JOIN videos v ON v.id=cand.video_id "
-            "WHERE cand.id=? AND v.user_id=?",
-            (body.candidate_id, user)).fetchone()
-    if not cand:
-        raise HTTPException(404, "Candidate not found")
-    usage_now = _usage(user)
-    if usage_now["total_bytes"] >= max_total_bytes_per_user():
-        raise HTTPException(429, "Storage quota reached for this account")
+ALLOWED_LAYOUTS = {
+    "Portrait 9:16 \u2014 keep full frame",
+    "Portrait 9:16 \u2014 center crop",
+    "Original aspect ratio",
+}
+MAX_CLIP_SEC = 180
 
+
+def _render_and_store(user: str, video_id: str, source_path: str,
+                      source_key: str | None, start: float, end: float,
+                      layout: str, candidate_id: str | None) -> dict:
+    if layout not in ALLOWED_LAYOUTS:
+        raise HTTPException(422, "Unknown export layout")
+    if _usage(user)["total_bytes"] >= max_total_bytes_per_user():
+        raise HTTPException(429, "Storage quota reached for this account")
     clip_id = uuid.uuid4().hex
     key = f"clips/{clip_id}.mp4"
     target = CLIP_DIR / f"{clip_id}.mp4"
     store = get_storage()
-    source = Path(cand["vpath"])
+    source = Path(source_path)
     temp_source: Path | None = None
     try:
         if storage_mod.r2_configured() or not source.is_file():
-            # Durable copy is in storage; pull a scratch copy for FFmpeg.
-            fd, tmp = tempfile.mkstemp(dir=UPLOAD_DIR, suffix=Path(cand["vkey"] or "v.mp4").suffix)
+            fd, tmp = tempfile.mkstemp(
+                dir=UPLOAD_DIR, suffix=Path(source_key or "v.mp4").suffix)
             os.close(fd)
-            temp_source = store.download_to(cand["vkey"], Path(tmp))
+            temp_source = store.download_to(source_key, Path(tmp))
             source = temp_source
-        render_clip(source, target, cand["start"], cand["end"], body.layout)
+        render_clip(source, target, start, end, layout)
         size = target.stat().st_size
         store.put_file(target, key, "video/mp4")
     except HTTPException:
@@ -389,10 +410,54 @@ def export_clip(body: ExportIn, user: str = Depends(current_user)):
         c.execute(
             "INSERT INTO clips(id,user_id,video_id,candidate_id,path,layout,"
             "created,storage_key,size_bytes) VALUES (?,?,?,?,?,?,?,?,?)",
-            (clip_id, user, cand["video_id"], body.candidate_id, str(target),
-             body.layout, time.time(), key, size))
+            (clip_id, user, video_id, candidate_id, str(target),
+             layout, time.time(), key, size))
     return {"id": clip_id, "download": f"/api/clips/{clip_id}/download",
-            "size_bytes": size}
+            "size_bytes": size, "start": start, "end": end, "layout": layout}
+
+
+@app.post("/api/clips/export")
+def export_clip(body: ExportIn, user: str = Depends(current_user)):
+    with db() as c:
+        cand = c.execute(
+            "SELECT cand.*, v.path AS vpath, v.storage_key AS vkey "
+            "FROM candidates cand JOIN videos v ON v.id=cand.video_id "
+            "WHERE cand.id=? AND v.user_id=?",
+            (body.candidate_id, user)).fetchone()
+    if not cand:
+        raise HTTPException(404, "Candidate not found")
+    return _render_and_store(user, cand["video_id"], cand["vpath"], cand["vkey"],
+                             cand["start"], cand["end"], body.layout,
+                             body.candidate_id)
+
+
+class ManualExportIn(BaseModel):
+    video_id: str
+    start: float
+    end: float
+    layout: str = "Portrait 9:16 \u2014 keep full frame"
+
+
+@app.post("/api/clips/manual")
+def export_manual_clip(body: ManualExportIn, user: str = Depends(current_user)):
+    """Clip-editor export with creator-edited boundaries (manual trim)."""
+    with db() as c:
+        v = c.execute("SELECT * FROM videos WHERE id=? AND user_id=?",
+                      (body.video_id, user)).fetchone()
+    if not v:
+        raise HTTPException(404, "Video not found")
+    if v["status"] != "ready":
+        raise HTTPException(409, "Video is still processing")
+    if body.start < 0 or body.end <= body.start:
+        raise HTTPException(422, "Clip must have 0 <= start < end")
+    if body.end - body.start < 1.0:
+        raise HTTPException(422, "Clip must be at least one second long")
+    if body.end - body.start > MAX_CLIP_SEC:
+        raise HTTPException(422, f"Clip must be at most {MAX_CLIP_SEC} seconds")
+    if v["duration"] and body.end > float(v["duration"]) + 0.5:
+        raise HTTPException(422, "Clip end is beyond the video duration")
+    return _render_and_store(user, body.video_id, v["path"], v["storage_key"],
+                             body.start, body.end, body.layout, None)
 
 
 @app.get("/api/clips")
