@@ -4,7 +4,10 @@
 # sibling ../REPLAYD folder, so the GitHub repo must contain app/ and
 # REPLAYD/ side by side. This file lives in app/; when creating the
 # Blueprint in Render, point it at app/render.yaml if it asks for a path.
-# rootDir below is relative to the repo root.
+# Do NOT set rootDir: Render makes files outside the root directory
+# unavailable at build/runtime, which would hide ../REPLAYD and crash
+# the import (ModuleNotFoundError: No module named 'replayd').
+# Commands below run from the repo root instead.
 #
 # FFmpeg: Render's native Python environment has no root, so apt-get
 # cannot install ffmpeg/ffprobe in the build (the old buildCommand tried
@@ -19,9 +22,8 @@ services:
     name: replayd-api
     runtime: python
     plan: free
-    rootDir: app
-    buildCommand: pip install -r backend/requirements.txt
-    startCommand: uvicorn backend.main:app --host 0.0.0.0 --port $PORT
+    buildCommand: pip install -r app/backend/requirements.txt
+    startCommand: cd app && uvicorn backend.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /api/health
     envVars:
       # --- Supabase Auth (sync: false = Render prompts for the value;

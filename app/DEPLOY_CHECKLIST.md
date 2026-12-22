@@ -117,11 +117,13 @@ the repo must contain **both** folders side by side:
 - [ ] 🧑 render.com → sign up with GitHub (free, no card for free services)
 - [ ] 🧑 **New** → **Blueprint** → connect the repo from step 1. If it asks
       for the blueprint path, it's `app/render.yaml`. Review: one web
-      service `replayd-api`, plan **Free**, root directory `app`
+      service `replayd-api`, plan **Free**, **no root directory** (setting
+      one hides the sibling `REPLAYD/` core and crashes the import)
   - *Fallback if Blueprint misbehaves:* **New** → **Web Service** → connect
-    repo → Root Directory `app`, Runtime **Python 3**, Build Command
-    `pip install -r backend/requirements.txt`, Start Command
-    `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`, plan **Free**
+    repo → Root Directory **blank**, Runtime **Python 3**, Build Command
+    `pip install -r app/backend/requirements.txt`, Start Command
+    `cd app && uvicorn backend.main:app --host 0.0.0.0 --port $PORT`,
+    plan **Free**
 - [ ] 🧑 When prompted for env vars (Blueprint `sync: false` values), paste:
 
   | Variable | Value |
