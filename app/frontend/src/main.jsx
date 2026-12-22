@@ -44,13 +44,17 @@ function Brand({ onClick }) {
 
 function Header({ view, go, authed, onLogout }) {
   const nav = (v) => (e) => { e.preventDefault(); go(v) }
+  const jump = (id) => (e) => {
+    e.preventDefault(); go('landing')
+    setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }), 60)
+  }
   return (
     <>
       <header className="site-header">
         <Brand onClick={() => go('landing')} />
         <nav className="desktop-nav" aria-label="Main navigation">
-          <a href="#features" onClick={nav('landing')}>Features</a>
-          <a href="#workflow" onClick={nav('landing')}>How it works</a>
+          <a href="#features" onClick={jump('features')}>Features</a>
+          <a href="#workflow" onClick={jump('workflow')}>How it works</a>
           <button className="nav-as-link" onClick={() => go('analytics')}>Analytics</button>
           <button className="nav-as-link" onClick={() => go('campaigns')}>Campaigns</button>
           <button className="nav-as-link" onClick={() => go('library')}>My library</button>
@@ -100,7 +104,7 @@ function Landing({ go }) {
           <p className="hero-summary">Find standout football moments, shape the perfect clip and learn from what you publish. One creator-first workspace in your private cloud account. No mandatory API keys.</p>
           <div className="hero-buttons">
             <button className="btn btn-primary" onClick={() => go('studio')}>Open Creator Studio <span aria-hidden="true">↗</span></button>
-            <a className="btn btn-ghost" href="#workflow"><span className="play-glyph">▶</span> See how it works</a>
+            <a className="btn btn-ghost" href="#workflow" onClick={(e) => { e.preventDefault(); document.getElementById('workflow')?.scrollIntoView({ behavior: 'smooth' }) }}><span className="play-glyph">▶</span> See how it works</a>
           </div>
           <div className="hero-trust"><span>◈ PRIVATE WORKSPACE</span><span>✦ HUMAN-IN-CONTROL</span><span>⌁ REAL METRICS</span></div>
           <div className="proof-strip">
